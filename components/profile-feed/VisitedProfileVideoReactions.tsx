@@ -1,5 +1,6 @@
 "use client";
 
+import { ReactionVideo } from "../ReactionVideo";
 import Link from "next/link";
 import Image from "next/image";
 import type { CSSProperties } from "react";
@@ -104,7 +105,7 @@ function VisitedProfileVideoPlayer({ src, muted, autoPlay = false, interactive =
   };
 
   return <>
-    <video ref={registerVideo} src={src} autoPlay={autoPlay} preload="auto" muted={muted} playsInline controls={false} disablePictureInPicture disableRemotePlayback className={`${className} ${interactive ? "cursor-pointer touch-pan-y" : "pointer-events-none"}`} onTouchStart={interactive ? (event) => { const touch = event.touches[0]; touchGesture.current = touch ? { x: touch.clientX, y: touch.clientY, moved: false } : null; } : undefined} onTouchMove={interactive ? (event) => { const touch = event.touches[0]; const gesture = touchGesture.current; if (touch && gesture && Math.hypot(touch.clientX - gesture.x, touch.clientY - gesture.y) > 8) gesture.moved = true; } : undefined} onClick={interactive ? () => { const wasSwipe = touchGesture.current?.moved === true; touchGesture.current = null; if (!wasSwipe) togglePlayback(); } : undefined} onLoadedData={onLoadedData} onPlay={onPlay} onEnded={onEnded} onVolumeChange={(event) => onMutedChange(event.currentTarget.muted)} />
+    <ReactionVideo ref={registerVideo} src={src} autoPlay={autoPlay} preload="auto" muted={muted} playsInline controls={false} disablePictureInPicture disableRemotePlayback className={`${className} ${interactive ? "cursor-pointer touch-pan-y" : "pointer-events-none"}`} onTouchStart={interactive ? (event) => { const touch = event.touches[0]; touchGesture.current = touch ? { x: touch.clientX, y: touch.clientY, moved: false } : null; } : undefined} onTouchMove={interactive ? (event) => { const touch = event.touches[0]; const gesture = touchGesture.current; if (touch && gesture && Math.hypot(touch.clientX - gesture.x, touch.clientY - gesture.y) > 8) gesture.moved = true; } : undefined} onClick={interactive ? () => { const wasSwipe = touchGesture.current?.moved === true; touchGesture.current = null; if (!wasSwipe) togglePlayback(); } : undefined} onLoadedData={onLoadedData} onPlay={onPlay} onEnded={onEnded} onVolumeChange={(event) => onMutedChange(event.currentTarget.muted)} />
     {feedback ? <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 z-20 flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-xl text-white transition-opacity">{feedback === "play" ? "▶" : "❚❚"}</span> : null}
     {showMuteControl ? <button type="button" data-video-mute-control className="absolute bottom-2 left-2 z-30 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white shadow-md hover:bg-black/70" aria-label={muted ? "Unmute" : "Mute"} onClick={(event) => { event.stopPropagation(); onMutedChange(!muted); }}>{muted ? "🔇" : "🔊"}</button> : null}
   </>;
@@ -638,7 +639,9 @@ export default function VisitedProfileVideoReactions({ username = "", isActive, 
             </div>
             <div className="group relative mx-auto aspect-[9/16] h-[clamp(22rem,62dvh,34rem)] max-h-[calc(100dvh-11rem)] max-w-full overflow-hidden rounded-xl bg-black shadow-[0_16px_35px_rgba(0,0,0,0.45)] xl:h-[clamp(260px,calc(100dvh-16rem),520px)] xl:max-h-none xl:w-auto">
               <div data-visited-profile-video-id={videoId} className="relative h-full w-full">
-                <VisitedProfileVideoPlayer src={item.payload.video_url} muted={isMuted} className="h-full w-full object-contain" onRegister={(video) => { if (video) video.dataset.visitedProfileVideoId = videoId; setVideoRef(videoId, video); }} onPlay={() => { activeVideoId.current = videoId; activeVideoIndex.current = index; pauseAllExcept(videoId); }} onEnded={() => playNextDesktopVideo(index)} onMutedChange={setIsMuted} onManualToggle={(paused) => { manuallyPausedVideoId.current = paused ? videoId : null; }} />
+                <VisitedProfileVideoPlayer src={item.payload.video_url} muted={isMuted} className="h-full w-full object-contain" onRegister={(video) => { if (video) video.dataset.visitedProfileVideoId = videoId; setVideoRef(videoId, video); }} onLoadedData={() => {
+                  if (activeVideoId.current === videoId && videoRefs.current.get(videoId)?.paused) playMostVisibleVideo();
+                }} onPlay={() => { activeVideoId.current = videoId; activeVideoIndex.current = index; pauseAllExcept(videoId); }} onEnded={() => playNextDesktopVideo(index)} onMutedChange={setIsMuted} onManualToggle={(paused) => { manuallyPausedVideoId.current = paused ? videoId : null; }} />
               </div>
               {source === "following" ? <div data-following-reaction-overlay className="absolute right-2 top-2 z-20 max-w-[calc(100%-1rem)] rounded-full bg-black/55 p-1 shadow-md backdrop-blur-sm xl:hidden">{reactionButtons}</div> : null}
               <div className="pointer-events-none absolute left-2 top-2 z-10 hidden opacity-0 transition-opacity xl:flex xl:group-hover:pointer-events-auto xl:group-hover:opacity-100">{reactionButtons}</div>
