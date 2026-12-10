@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+const require = createRequire(import.meta.url);
+const ts = require("typescript");
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+function loadLibrary(path, dependencies) {
+  const { outputText } = ts.transpileModule(read(path), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const module = { exports: {} };
+  const resolve = (name) => dependencies[name] ?? require(name);
+  new Function("require", "module", "exports", outputText)(resolve, module, module.exports);
+  return module.exports;
+}
+
+const api = loadLibrary("../lib/api.ts", {
+  "./auth": { clearToken() {}, getToken() { return null; } },
+});
+const personal = loadLibrary("../lib/personal-data.ts", { "./api": api });
+const privacy = loadLibrary("../lib/privacy.ts", { "./api": api });
+const personalSettings = {
+  age: 18,
+  birth_date_visible: false,
+  gender_identity_visible: false,
+};
+
+function mockFetch(t, ...responses) {
+  const fetch = globalThis.fetch;
+  const calls = [];
+  t.after(() => { globalThis.fetch = fetch; });
+  globalThis.fetch = async (url, options) => {
+    const response = responses[calls.length];
+    assert.ok(response, "unexpected request");
+    calls.push({
+      path: new URL(url).pathname,
+      method: options.method ?? "GET",
+      body: options.body ? JSON.parse(options.body) : undefined,
+      cache: options.cache,
+    });
+    return Response.json(response.data, { status: response.status ?? 200 });
+  };
+  return calls;
+}
+
+test("ages 13, 15 and 17 see all three privacy controls locked to private values", () => {
+  for (const age of [13, 15, 17]) {
+    assert.deepEqual(privacy.getPrivacyControls({
+      age, birth_date_visible: true, gender_identity_visible: true,
+    }, "public"), {
+      canEdit: false, under18: true, visibility: "private", showAge: false, showGender: false,
+    });
+  }
+});
+
+test("a fresh Django age of 18 unlocks private settings without sending any write", async (t) => {
+  const calls = mockFetch(t,
+    { data: { ...personalSettings, age: 17 } }, { data: { visibility: "private" } },
+    { data: personalSettings }, { data: { visibility: "private" } },
+  );
+  const load = async () => {
+    const person = await personal.getPersonalPrivacy();
+    const profile = await privacy.getConfirmedProfilePrivacySettings();
+    return privacy.getPrivacyControls(person, profile.visibility);
+  };
+  assert.equal((await load()).canEdit, false);
+  assert.deepEqual(await load(), {
+    canEdit: true, under18: false, visibility: "private", showAge: false, showGender: false,
+  });
+  assert.ok(calls.every(({ method, cache }) => method === "GET" && cache === "no-store"));
+});
+
+test("missing, invalid and failed privacy responses cannot enable editing", async (t) => {
+  mockFetch(t,
+    { data: { ...personalSettings, age: null } },
+    { data: { ...personalSettings, age: "18" } },
+    { data: { age: 18, birth_date_visible: true } },
+    { data: { visibility: null } },
+    { status: 503, data: { detail: "Unavailable" } },
+  );
+  for (let i = 0; i < 2; i += 1) {
+    assert.equal(privacy.getPrivacyControls(await personal.getPersonalPrivacy(), "public").canEdit, false);
+  }
+  await assert.rejects(personal.getPersonalPrivacy, /Incomplete personal privacy/);
+  await assert.rejects(privacy.getConfirmedProfilePrivacySettings, /Missing profile visibility/);
+  await assert.rejects(personal.getPersonalPrivacy, { status: 503 });
+  assert.equal(privacy.getPrivacyControls(null, null).canEdit, false);
+});
+
+test("privacy changes use the correct endpoints and write one field per request", async (t) => {
+  const calls = mockFetch(t,
+    { data: { visibility: "public", friend_requests_restricted: false } },
+    { data: { ...personalSettings, birth_date_visible: true } },
+    { data: { ...personalSettings, birth_date_visible: true, gender_identity_visible: true } },
+    { data: { first_name: "Updated" } },
+  );
+  await privacy.updateProfileVisibility("public");
+  await personal.updatePersonalVisibility("birth_date_visible", true);
+  await personal.updatePersonalVisibility("gender_identity_visible", true);
+  await personal.updatePersonalData({ first_name: "Updated" });
+  assert.deepEqual(calls.map(({ path, method, body }) => [path, method, body]), [
+    ["/api/profile/privacy/", "PATCH", { visibility: "public" }],
+    ["/api/me/personal-data/", "PATCH", { birth_date_visible: true }],
+    ["/api/me/personal-data/", "PATCH", { gender_identity_visible: true }],
+    ["/api/me/personal-data/", "PATCH", { first_name: "Updated" }],
+  ]);
+});
+
+test("each Django 400 retains the protected field and the screen reloads confirmed data on rejection", async (t) => {
+  const fields = ["visibility", "birth_date_visible", "gender_identity_visible"];
+  mockFetch(t, ...fields.map((field) => ({ status: 400, data: { [field]: ["Unavailable"] } })));
+  for (const field of fields) {
+    const write = field === "visibility"
+      ? privacy.updateProfileVisibility("public")
+      : personal.updatePersonalVisibility(field, true);
+    await assert.rejects(write, (error) => {
+      assert.equal(error.status, 400);
+      assert.deepEqual(error.fieldErrors[field], ["Unavailable"]);
+      return true;
+    });
+  }
+  const page = read("../app/privacy-security/page.tsx");
+  assert.match(page, /catch \(error\) \{[\s\S]*?error\.fieldErrors\[field\][\s\S]*?await loadPrivacy\(\)/);
+});
+
+test("mobile and desktop use the same lock and Personal Data retains the identity edit", () => {
+  const page = read("../app/privacy-security/page.tsx");
+  const personalPage = read("../app/settings/personal-data/page.tsx");
+  assert.match(page, /<MobileDarkSelect\s+key=\{privacyDisabled[\s\S]*?disabled=\{privacyDisabled\}/);
+  assert.match(page, /<select\s+id=\{field\}[\s\S]*?disabled=\{privacyDisabled\}[\s\S]*?hidden xl:block/);
+  assert.match(page, /disabled=\{privacyDisabled\}\s+aria-pressed=\{controls.visibility === "public"\}/);
+  assert.match(page, /disabled=\{privacyDisabled\}\s+aria-pressed=\{controls.visibility === "private"\}/);
+  assert.doesNotMatch(personalPage, /birth_date_visible|gender_identity_visible/);
+  assert.match(personalPage, /id="age"[^>]+readOnly/);
+  assert.match(personalPage, /id="birth-date"[\s\S]*?disabled=\{birthDateLocked\}/);
+  assert.match(personalPage, /id="gender-identity"/);
+  assert.match(personalPage, /prefer_not_to_say/);
+});
+
+test("foreground refresh does not poll or publish and social controls keep their existing handlers", () => {
+  const page = read("../app/privacy-security/page.tsx");
+  assert.match(page, /document\.addEventListener\("visibilitychange", revalidateWhenVisible\)/);
+  assert.doesNotMatch(page, /setInterval\(/);
+  assert.match(page, /visibility === "public" \? \([\s\S]*?handleFriendRequestsRestrictionChange[\s\S]*?handleBlockUser[\s\S]*?handleUnblockUser/);
+  assert.match(page, /showConfirmPrivate \? \([\s\S]*?executeVisibilityUpdate\("private"\)/);
+});

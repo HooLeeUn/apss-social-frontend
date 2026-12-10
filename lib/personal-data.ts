@@ -29,14 +29,43 @@ export interface EmailChangeConfirmationResponse {
   email: string;
 }
 
-export interface PersonalDataPayload {
-  first_name: string;
-  last_name: string;
-  email: string;
-  birth_date: string | null;
+export type PersonalDataPayload = Partial<Pick<
+  PersonalData,
+  "first_name" | "last_name" | "email" | "birth_date" | "gender_identity"
+>>;
+
+export type PersonalVisibilityField = "birth_date_visible" | "gender_identity_visible";
+
+export interface PersonalPrivacy {
+  age: number | null;
   birth_date_visible: boolean;
-  gender_identity: GenderIdentity | null;
   gender_identity_visible: boolean;
+}
+
+function parsePersonalPrivacy(payload: unknown): PersonalPrivacy {
+  const data = payload as Partial<PersonalPrivacy> | null;
+  if (typeof data?.birth_date_visible !== "boolean" || typeof data.gender_identity_visible !== "boolean") {
+    throw new Error("Incomplete personal privacy settings");
+  }
+
+  const age = data.age;
+  return {
+    age: typeof age === "number" && Number.isSafeInteger(age) && age >= 0 ? age : null,
+    birth_date_visible: data.birth_date_visible,
+    gender_identity_visible: data.gender_identity_visible,
+  };
+}
+
+export async function getPersonalPrivacy(): Promise<PersonalPrivacy> {
+  return parsePersonalPrivacy(await apiFetch(PERSONAL_DATA_ENDPOINT, { cache: "no-store" }));
+}
+
+export async function updatePersonalVisibility(field: PersonalVisibilityField, visible: boolean): Promise<PersonalPrivacy> {
+  const payload = await apiFetch(PERSONAL_DATA_ENDPOINT, {
+    method: "PATCH",
+    body: JSON.stringify({ [field]: visible }),
+  });
+  return parsePersonalPrivacy(payload);
 }
 
 export function getAgeFromBirthDate(birthDate: string): number | null {

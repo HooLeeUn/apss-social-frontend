@@ -21,8 +21,6 @@ import {
   updatePersonalData,
 } from "../../../lib/personal-data";
 
-type VisibilityOption = "yes" | "no";
-
 interface FormState {
   first_name: string;
   last_name: string;
@@ -30,8 +28,6 @@ interface FormState {
   birth_date: string;
   age: string;
   gender_identity: GenderIdentity | "";
-  birth_date_visible: VisibilityOption;
-  gender_identity_visible: VisibilityOption;
 }
 
 interface FormErrors {
@@ -63,13 +59,9 @@ const fileTriggerClassName =
   "inline-flex w-fit cursor-pointer items-center rounded-lg border border-zinc-500/70 bg-zinc-900 px-3 py-2 text-sm font-medium text-zinc-100 transition duration-200 hover:border-zinc-300";
 const minorBirthDateError = `Debes tener al menos ${MINIMUM_AGE} años para registrarte.`;
 const birthDateConfirmationCopy = "Esta fecha no podrá modificarse después de crear la cuenta.";
-const preferNotToSayGender: GenderIdentity = "prefer_not_to_say";
-const hiddenVisibilityOption: VisibilityOption = "no";
 
 function toFormState(data: PersonalData): FormState {
-  const derivedAge = data.birth_date ? getAgeFromBirthDate(data.birth_date) : data.age;
-  const genderIdentityVisibility =
-    data.gender_identity === preferNotToSayGender ? hiddenVisibilityOption : data.gender_identity_visible ? "yes" : "no";
+  const derivedAge = data.age ?? (data.birth_date ? getAgeFromBirthDate(data.birth_date) : null);
 
   return {
     first_name: data.first_name,
@@ -78,8 +70,6 @@ function toFormState(data: PersonalData): FormState {
     birth_date: data.birth_date ?? "",
     age: derivedAge !== null ? String(derivedAge) : "",
     gender_identity: data.gender_identity ?? "",
-    birth_date_visible: data.birth_date_visible ? "yes" : "no",
-    gender_identity_visible: genderIdentityVisibility,
   };
 }
 
@@ -93,7 +83,7 @@ export default function PersonalDataPage() {
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
   const [birthDateLocked, setBirthDateLocked] = useState(false);
-  const [initialBirthDate, setInitialBirthDate] = useState<string>("");
+  const [savedForm, setSavedForm] = useState<FormState | null>(null);
   const [confirmedEmail, setConfirmedEmail] = useState("");
   const [showBirthDateModal, setShowBirthDateModal] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -106,12 +96,9 @@ export default function PersonalDataPage() {
     birth_date: "",
     age: "",
     gender_identity: "",
-    birth_date_visible: "yes",
-    gender_identity_visible: "yes",
   });
 
   const pendingBirthDateAge = useMemo(() => getAgeFromBirthDate(form.birth_date), [form.birth_date]);
-  const isGenderVisibilityLocked = form.gender_identity === preferNotToSayGender;
 
   useEffect(() => {
     if (!avatarFile) {
@@ -128,13 +115,14 @@ export default function PersonalDataPage() {
   }, [avatarFile]);
 
   const displayedAvatar = avatarPreviewUrl || avatarUrl;
-  const isSubmitLocked = saving || redirecting;
+  const initialBirthDate = savedForm?.birth_date ?? "";
+  const isSubmitLocked = !savedForm || saving || redirecting;
 
   const applyLoadedData = (data: PersonalData, options?: { clearPendingAvatar?: boolean }) => {
     setForm(toFormState(data));
     setConfirmedEmail(data.email);
     setBirthDateLocked(data.birth_date_locked);
-    setInitialBirthDate(data.birth_date ?? "");
+    setSavedForm(toFormState(data));
     setAvatarUrl(data.avatar);
     if (options?.clearPendingAvatar ?? true) {
       setAvatarFile(null);
@@ -169,9 +157,6 @@ export default function PersonalDataPage() {
         next.age = recalculatedAge !== null ? String(recalculatedAge) : "";
       }
 
-      if (field === "gender_identity" && value === preferNotToSayGender) {
-        next.gender_identity_visible = hiddenVisibilityOption;
-      }
       return next;
     });
 
@@ -194,7 +179,9 @@ export default function PersonalDataPage() {
       nextErrors.email = "El email es obligatorio.";
     }
 
-    if (form.birth_date) {
+    if (!form.birth_date) {
+      nextErrors.birth_date = t("personalDataRequiredBirthDate");
+    } else if (!birthDateLocked) {
       const birthDateAge = getAgeFromBirthDate(form.birth_date);
       if (birthDateAge === null) {
         nextErrors.birth_date = "Ingresa una fecha de nacimiento válida.";
@@ -209,18 +196,17 @@ export default function PersonalDataPage() {
   const persistChanges = async () => {
     const requestedEmail = form.email.trim();
     const emailWasEdited = requestedEmail.toLowerCase() !== confirmedEmail.trim().toLowerCase();
-    const payload: PersonalDataPayload = {
-      first_name: form.first_name.trim(),
-      last_name: form.last_name.trim(),
-      email: requestedEmail,
-      birth_date: form.birth_date ? form.birth_date : null,
-      birth_date_visible: form.birth_date_visible === "yes",
-      gender_identity: form.gender_identity || null,
-      gender_identity_visible: form.gender_identity_visible === "yes",
-    };
+    const firstName = form.first_name.trim();
+    const lastName = form.last_name.trim();
+    const payload: PersonalDataPayload = {};
+    if (firstName !== savedForm?.first_name) payload.first_name = firstName;
+    if (lastName !== savedForm?.last_name) payload.last_name = lastName;
+    if (emailWasEdited) payload.email = requestedEmail;
+    if (!birthDateLocked && form.birth_date !== initialBirthDate) payload.birth_date = form.birth_date;
+    if (form.gender_identity !== savedForm?.gender_identity) payload.gender_identity = form.gender_identity || null;
 
-    const updatedPersonalData = await updatePersonalData(payload);
-    let finalData: PersonalData = updatedPersonalData;
+    const updatedPersonalData = Object.keys(payload).length > 0 ? await updatePersonalData(payload) : null;
+    let finalData: PersonalData | null = updatedPersonalData;
 
     if (avatarFile) {
       let avatarUpdateResponse: PersonalData;
@@ -241,18 +227,18 @@ export default function PersonalDataPage() {
       }
     }
 
-    setBirthDateLocked(finalData.birth_date_locked);
-    setInitialBirthDate(payload.birth_date ?? finalData.birth_date ?? "");
-    if (avatarFile || finalData.avatar) {
-      setAvatarUrl(finalData.avatar);
+    if (finalData) {
+      setBirthDateLocked(finalData.birth_date_locked);
+      setSavedForm(toFormState(finalData));
+      if (avatarFile || finalData.avatar) setAvatarUrl(finalData.avatar);
     }
     setAvatarFile(null);
-    const activeEmail = updatedPersonalData.email || confirmedEmail;
+    const activeEmail = updatedPersonalData?.email || confirmedEmail;
     setConfirmedEmail(activeEmail);
     setForm((current) => ({ ...current, email: activeEmail }));
 
     const emailChangePending =
-      emailWasEdited && updatedPersonalData.email_change_pending && updatedPersonalData.confirmation_email_sent;
+      emailWasEdited && updatedPersonalData?.email_change_pending && updatedPersonalData.confirmation_email_sent;
     setFeedback({
       type: "success",
       message: emailChangePending
@@ -440,7 +426,7 @@ export default function PersonalDataPage() {
           <h2 className="mb-4 text-lg font-semibold text-zinc-100">{t("personalDataPersonalInfo")}</h2>
           <div className="space-y-4">
             <div className="grid gap-4 xl:grid-cols-12">
-              <div className="space-y-2 xl:col-span-5">
+              <div className="space-y-2 xl:col-span-8">
                 <label htmlFor="birth-date" className={labelClassName}>
                   {t("personalDataBirthDate")}
                 </label>
@@ -455,33 +441,11 @@ export default function PersonalDataPage() {
                 {birthDateLocked ? <p className="text-xs text-zinc-400">{t("personalDataLockedBirthDate")}</p> : null}
               </div>
 
-              <div className="space-y-2 xl:col-span-3">
+              <div className="space-y-2 xl:col-span-4">
                 <label htmlFor="age" className={labelClassName}>
                   {t("personalDataAge")}
                 </label>
                 <input id="age" value={form.age} readOnly className={`${inputClassName} cursor-default opacity-75`} />
-              </div>
-
-              <div className="space-y-2 xl:col-span-4">
-                <label htmlFor="birth-date-visible" className={labelClassName}>
-                  {t("personalDataVisible")}
-                </label>
-                <MobileDarkSelect
-                  ariaLabel={t("personalDataVisible")}
-                  value={form.birth_date_visible}
-                  options={[{ value: "yes", label: t("personalDataYes") }, { value: "no", label: t("personalDataNo") }]}
-                  onChange={(value) => updateField("birth_date_visible", value)}
-                  className={inputClassName}
-                />
-                <select
-                  id="birth-date-visible"
-                  value={form.birth_date_visible}
-                  onChange={(event) => updateField("birth_date_visible", event.target.value as VisibilityOption)}
-                  className={`${inputClassName} hidden xl:block`}
-                >
-                  <option value="yes">{t("personalDataYes")}</option>
-                  <option value="no">{t("personalDataNo")}</option>
-                </select>
               </div>
             </div>
 
@@ -490,7 +454,7 @@ export default function PersonalDataPage() {
             ) : null}
 
             <div className="grid gap-4 xl:grid-cols-12">
-              <div className="space-y-2 xl:col-span-8">
+              <div className="space-y-2 xl:col-span-12">
                 <label htmlFor="gender-identity" className={labelClassName}>
                   {t("personalDataGenderIdentity")}
                 </label>
@@ -513,30 +477,6 @@ export default function PersonalDataPage() {
                       {t(option.labelKey)}
                     </option>
                   ))}
-                </select>
-              </div>
-
-              <div className="space-y-2 xl:col-span-4">
-                <label htmlFor="gender-visible" className={labelClassName}>
-                  {t("personalDataVisible")}
-                </label>
-                <MobileDarkSelect
-                  ariaLabel={t("personalDataVisible")}
-                  value={form.gender_identity_visible}
-                  options={[{ value: "yes", label: t("personalDataYes") }, { value: "no", label: t("personalDataNo") }]}
-                  onChange={(value) => updateField("gender_identity_visible", value)}
-                  disabled={isGenderVisibilityLocked}
-                  className={`${inputClassName} disabled:cursor-not-allowed disabled:opacity-65`}
-                />
-                <select
-                  id="gender-visible"
-                  value={form.gender_identity_visible}
-                  onChange={(event) => updateField("gender_identity_visible", event.target.value as VisibilityOption)}
-                  disabled={isGenderVisibilityLocked}
-                  className={`${inputClassName} hidden disabled:cursor-not-allowed disabled:opacity-65 xl:block`}
-                >
-                  <option value="yes">{t("personalDataYes")}</option>
-                  <option value="no">{t("personalDataNo")}</option>
                 </select>
               </div>
             </div>

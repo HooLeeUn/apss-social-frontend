@@ -1,3 +1,4 @@
+import type { PersonalPrivacy } from "./personal-data";
 import { apiFetch } from "./api";
 
 export type ProfileVisibility = "public" | "private";
@@ -108,13 +109,39 @@ export async function getProfileVisibility(): Promise<ProfileVisibility> {
   return (await getProfilePrivacySettings()).visibility;
 }
 
-export async function updateProfileVisibility(visibility: ProfileVisibility): Promise<ProfileVisibility> {
+function parseConfirmedPrivacySettings(payload: unknown): ProfilePrivacySettings {
+  const record = toRecord(payload);
+  const data = toRecord(record?.data);
+  const visibility = record?.visibility ?? data?.visibility;
+  if (visibility !== "public" && visibility !== "private") {
+    throw new Error("Missing profile visibility");
+  }
+  return parsePrivacySettings(payload);
+}
+
+export async function getConfirmedProfilePrivacySettings(): Promise<ProfilePrivacySettings> {
+  const payload = await apiFetch(PROFILE_PRIVACY_ENDPOINT, { cache: "no-store" });
+  return parseConfirmedPrivacySettings(payload);
+}
+
+export function getPrivacyControls(personal: PersonalPrivacy | null, visibility: ProfileVisibility | null) {
+  const under18 = personal?.age != null && personal.age < 18;
+  return {
+    under18,
+    canEdit: personal?.age != null && personal.age >= 18 && visibility !== null,
+    visibility: under18 ? "private" : visibility,
+    showAge: under18 ? false : personal?.birth_date_visible ?? false,
+    showGender: under18 ? false : personal?.gender_identity_visible ?? false,
+  };
+}
+
+export async function updateProfileVisibility(visibility: ProfileVisibility): Promise<ProfilePrivacySettings> {
   const payload = await apiFetch(PROFILE_PRIVACY_ENDPOINT, {
     method: "PATCH",
     body: JSON.stringify({ visibility }),
   });
 
-  return parseVisibility(payload);
+  return parseConfirmedPrivacySettings(payload);
 }
 
 export async function updateFriendRequestsRestriction(friendRequestsRestricted: boolean): Promise<boolean> {
