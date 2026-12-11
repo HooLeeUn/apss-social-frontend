@@ -165,3 +165,42 @@ test('confirmed visibility transitions alone control the displayed count', () =>
   );
   assert.deepEqual(output.map(html => html.includes('Tiene 12 seguidores')), [false, true, false, true]);
 });
+
+
+test('visited identity shows public counts only and leaves no empty row for private profiles', () => {
+  const visitedPage = readFileSync('app/users/[username]/page.tsx', 'utf8');
+  assert.match(visitedPage, /const showFollowers = profileUser\?\.profileVisibility === "public"\s*&& profileUser\.username\.toLowerCase\(\) === routeUsername\.toLowerCase\(\)/);
+  assert.match(visitedPage, /followersCount=\{profileUser\?\.followersCount\}\s*showFollowers=\{showFollowers\}/);
+
+  function renderVisited({ profileVisibility, username, ...props }) {
+    return render({
+      logoSlot: 'visited_profile_logo_url',
+      autoHeight: true,
+      avatarHref: undefined,
+      stabilizeMobileHeight: false,
+      showFollowers: profileVisibility === 'public' && username === 'visited',
+      ...props,
+    });
+  }
+
+  for (const followersCount of [0, 12]) {
+    const html = renderVisited({ profileVisibility: 'public', username: 'visited', followersCount });
+    assert.match(html, new RegExp(`Tiene ${followersCount} seguidores`));
+  }
+  for (const attributes of [
+    { profileVisibility: 'private', age: 13 },
+    { profileVisibility: 'private', age: 40 },
+    { profileVisibility: null, age: 40 },
+    { profileVisibility: 'public', username: 'previous-profile', age: 40 },
+  ]) {
+    const html = renderVisited({
+      username: 'visited', ageVisible: false, genderIdentityVisible: false, ...attributes,
+    });
+    assert.doesNotMatch(html, /Tiene 12|data-profile-identity-chips|data-profile-identity-followers|data-visited-wrapped-followers/);
+    assert.match(html, /data-profile-identity-avatar/);
+    assert.match(html, /data-profile-identity-text/);
+  }
+  const adultWithVisibleAge = renderVisited({ profileVisibility: 'private', username: 'visited', age: 40 });
+  assert.match(adultWithVisibleAge, /data-profile-chip="age"/);
+  assert.doesNotMatch(adultWithVisibleAge, /Tiene 12|data-visited-wrapped-followers/);
+});
