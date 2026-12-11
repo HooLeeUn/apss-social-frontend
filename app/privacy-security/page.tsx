@@ -6,12 +6,7 @@ import { useRouter } from "next/navigation";
 import { ApiError } from "../../lib/api";
 import AppLogo from "../../components/AppLogo";
 import MobileDarkSelect from "../../components/MobileDarkSelect";
-import {
-  getPersonalPrivacy,
-  updatePersonalVisibility,
-  type PersonalPrivacy,
-  type PersonalVisibilityField,
-} from "../../lib/personal-data";
+import { getPersonalPrivacy, type PersonalPrivacy } from "../../lib/personal-data";
 import { useAppBranding } from "../../hooks/useAppBranding";
 import { useI18n } from "../../hooks/useI18n";
 import {
@@ -185,17 +180,17 @@ export default function PrivacySecurityPage() {
     setBlockedUsers(refreshed);
   };
 
-  const savePrivacyControl = async (
-    field: "visibility" | PersonalVisibilityField,
-    save: () => Promise<void>,
-  ) => {
+  const executeVisibilityUpdate = async (nextVisibility: ProfileVisibility) => {
     if (privacyDisabled || loadingPrivacy.current || savingPrivacy.current) return;
     savingPrivacy.current = true;
     setSavingVisibility(true);
     setVisibilityMessage("");
     setVisibilityError(false);
     try {
-      await save();
+      const profile = await updateProfileVisibility(nextVisibility);
+      if (profile.visibility !== nextVisibility) throw new Error("Profile visibility was not saved");
+      setVisibility(profile.visibility);
+      setFriendRequestsRestricted(profile.friendRequestsRestricted);
       setVisibilityMessage(t("privacySecurityPrivacyUpdated"));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -205,34 +200,15 @@ export default function PrivacySecurityPage() {
       }
       setVisibilityError(true);
       setVisibilityMessage(
-        error instanceof ApiError && error.status === 400 && error.fieldErrors[field]
+        error instanceof ApiError && error.status === 400 && error.fieldErrors.visibility
           ? t("privacySecurityValidationRejected")
-          : t("privacySecurityControlSaveError"),
+          : t("privacySecurityProfileTypeUpdateError"),
       );
       await loadPrivacy();
     } finally {
       savingPrivacy.current = false;
       setSavingVisibility(false);
     }
-  };
-
-  const executeVisibilityUpdate = (nextVisibility: ProfileVisibility) =>
-    savePrivacyControl("visibility", async () => {
-      const profile = await updateProfileVisibility(nextVisibility);
-      if (profile.visibility !== nextVisibility) throw new Error("Profile visibility was not saved");
-      setVisibility(profile.visibility);
-      setFriendRequestsRestricted(profile.friendRequestsRestricted);
-    });
-
-  const changePersonalVisibility = (field: PersonalVisibilityField, visible: boolean) => {
-    if (personalPrivacy?.[field] === visible) return;
-    void savePrivacyControl(field, async () => {
-      const personal = await updatePersonalVisibility(field, visible);
-      if (personal.age == null || (visible && personal.age < 18) || personal[field] !== visible) {
-        throw new Error("Personal visibility was not confirmed");
-      }
-      setPersonalPrivacy(personal);
-    });
   };
 
   const handleFriendRequestsRestrictionUpdate = async (nextValue: boolean) => {
@@ -450,43 +426,6 @@ export default function PrivacySecurityPage() {
             </button>
           </div>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            {([
-              ["birth_date_visible", t("privacySecurityShowAge"), controls.showAge],
-              ["gender_identity_visible", t("privacySecurityShowGender"), controls.showGender],
-            ] as const).map(([field, label, visible]) => {
-              const value = visible ? "yes" : "no";
-              const options = [
-                { value: "yes", label: t("privacySecurityYes") },
-                { value: "no", label: t("privacySecurityNo") },
-              ] as const;
-              const selectClass = "w-full rounded-xl border border-zinc-700/85 bg-zinc-900/90 px-4 py-3 text-sm text-zinc-100 focus-visible:ring-2 focus-visible:ring-zinc-400 disabled:cursor-not-allowed disabled:opacity-65";
-              return (
-                <div key={field} className="space-y-2">
-                  <label htmlFor={field} className="text-sm font-semibold text-zinc-200">{label}</label>
-                  <MobileDarkSelect
-                    key={privacyDisabled ? "disabled" : "enabled"}
-                    ariaLabel={label}
-                    value={value}
-                    options={options}
-                    disabled={privacyDisabled}
-                    onChange={(option) => changePersonalVisibility(field, option === "yes")}
-                    className={selectClass}
-                  />
-                  <select
-                    id={field}
-                    value={value}
-                    disabled={privacyDisabled}
-                    onChange={(event) => changePersonalVisibility(field, event.target.value === "yes")}
-                    className={`${selectClass} hidden xl:block`}
-                  >
-                    {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </div>
-              );
-            })}
-          </div>
-
           {!loadingVisibility && (privacyLoadFailed || (!controls.canEdit && !controls.under18)) ? (
             <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-zinc-300" role="status">
               {t("privacySecurityAgeUnavailable")}
@@ -508,7 +447,7 @@ export default function PrivacySecurityPage() {
           ) : null}
         </section>
 
-        {visibility === "public" ? (
+        {!loadingVisibility && controls.visibility === "public" ? (
           <>
             <section className="p-5">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
