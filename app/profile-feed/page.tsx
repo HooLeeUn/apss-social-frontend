@@ -29,7 +29,11 @@ import {
 } from "../../lib/profile-feed/adapters";
 import { FriendRequest, SocialUser } from "../../lib/profile-feed/types";
 import { getPersonalData } from "../../lib/personal-data";
-import { getProfilePrivacySettings } from "../../lib/privacy";
+import {
+  getConfirmedProfilePrivacySettings,
+  PROFILE_VISIBILITY_CHANGED_EVENT,
+  type ProfileVisibility,
+} from "../../lib/privacy";
 import { useAppBranding } from "../../hooks/useAppBranding";
 import { useI18n } from "../../hooks/useI18n";
 import { onboardingPrepareStepEventName, type OnboardingPrepareAction, type OnboardingPrepareStepDetail } from "../../lib/onboarding/types";
@@ -175,6 +179,7 @@ function ProfileFeedContent() {
   const [friendsError, setFriendsError] = useState<string | null>(null);
   const [followingError, setFollowingError] = useState<string | null>(null);
   const [pendingRequestsError, setPendingRequestsError] = useState<string | null>(null);
+  const [confirmedVisibility, setConfirmedVisibility] = useState<ProfileVisibility | null>(null);
   const [profileUser, setProfileUser] = useState<SocialUser | null>(null);
   const [loadingProfileUser, setLoadingProfileUser] = useState(true);
   const requestedTab = searchParams.get("tab");
@@ -320,10 +325,32 @@ function ProfileFeedContent() {
   useEffect(() => {
     let isCurrent = true;
 
+    let privacyRevision = 0;
+
+    const loadConfirmedPrivacy = async () => {
+      const revision = ++privacyRevision;
+      setConfirmedVisibility(null);
+      const settings = await getConfirmedProfilePrivacySettings();
+      if (!isCurrent || revision !== privacyRevision) return;
+      setConfirmedVisibility(settings.visibility);
+      return settings;
+    };
+
+    const onVisibilityChanged = (event: Event) => {
+      const visibility = (event as CustomEvent<ProfileVisibility>).detail;
+      if (visibility !== "private" && visibility !== "public") return;
+      privacyRevision += 1;
+      setConfirmedVisibility(visibility);
+    };
+
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void loadConfirmedPrivacy().catch(() => undefined);
+    };
+
     const loadOwnProfileData = () => {
       let myProfile: SocialUser | null = null;
       let personalData: Awaited<ReturnType<typeof getPersonalData>> | null = null;
-      let privacySettings: Awaited<ReturnType<typeof getProfilePrivacySettings>> | null = null;
+      let privacySettings: Awaited<ReturnType<typeof getConfirmedProfilePrivacySettings>> | null = null;
       let myProfileSettled = false;
       let pendingSources = 3;
 
@@ -375,18 +402,22 @@ function ProfileFeedContent() {
         .catch(() => undefined)
         .finally(sourceSettled);
 
-      void getProfilePrivacySettings()
+      void loadConfirmedPrivacy()
         .then((result) => {
-          privacySettings = result;
+          privacySettings = result ?? null;
           reconcileProfileUser();
         })
         .catch(() => undefined)
         .finally(sourceSettled);
     };
 
+    window.addEventListener(PROFILE_VISIBILITY_CHANGED_EVENT, onVisibilityChanged);
+    window.addEventListener("pageshow", onPageShow);
     loadOwnProfileData();
     return () => {
       isCurrent = false;
+      window.removeEventListener(PROFILE_VISIBILITY_CHANGED_EVENT, onVisibilityChanged);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, []);
 
@@ -1040,6 +1071,7 @@ function ProfileFeedContent() {
                 userLabel={t("profileFeedUser").toLocaleUpperCase(locale)}
                 formatAge={(value) => interpolate(t("profileFeedAge"), { age: value })}
                 followersCount={profileUser?.followersCount}
+                showFollowers={confirmedVisibility === "public"}
                 formatFollowers={(count) =>
                   count === 1 ? t("profileFeedFollowedByYouOne") : interpolate(t("profileFeedFollowedByYouMany"), { count })
                 }

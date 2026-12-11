@@ -200,3 +200,29 @@ test("both pages revalidate on foreground without polling", () => {
     assert.doesNotMatch(page, /setInterval\(/);
   }
 });
+
+
+test("profile visibility notifications only publish a confirmed Django value", async (t) => {
+  const events = [];
+  const originalWindow = globalThis.window;
+  globalThis.window = { dispatchEvent(event) { events.push(event); } };
+  t.after(() => {
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  });
+  mockFetch(t,
+    { data: { visibility: "private" } },
+    { status: 400, data: { visibility: ["Unavailable"] } },
+    { data: {} },
+    { data: { visibility: "public" } },
+  );
+
+  await privacy.updateProfileVisibility("private");
+  await assert.rejects(() => privacy.updateProfileVisibility("public"), { status: 400 });
+  await assert.rejects(() => privacy.updateProfileVisibility("public"), /Missing profile visibility/);
+  await privacy.updateProfileVisibility("public");
+  assert.deepEqual(events.map(({ type, detail }) => [type, detail]), [
+    [privacy.PROFILE_VISIBILITY_CHANGED_EVENT, "private"],
+    [privacy.PROFILE_VISIBILITY_CHANGED_EVENT, "public"],
+  ]);
+});

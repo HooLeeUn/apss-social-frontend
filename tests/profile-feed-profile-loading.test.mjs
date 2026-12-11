@@ -27,9 +27,18 @@ test("partial personal-data or privacy failures do not clear a successful profil
   const loader = page.slice(page.indexOf("const loadOwnProfileData"), page.indexOf("const handleAcceptFriendRequest"));
   assert.equal((loader.match(/\.catch\(\(\) => undefined\)/g) ?? []).length, 3);
   assert.doesNotMatch(loader, /setProfileUser\(null\)/);
-  assert.equal((loader.match(/getProfilePrivacySettings\(\)/g) ?? []).length, 1);
+  assert.equal((loader.match(/loadConfirmedPrivacy\(\)/g) ?? []).length, 1);
 });
 
 test("profile onboarding target remains intact", () => {
   assert.match(page, /data-tour="profile-info"/);
+});
+
+
+test("followers wait for strict Django visibility and react to confirmed writes", () => {
+  assert.match(page, /showFollowers=\{confirmedVisibility === "public"\}/);
+  assert.match(page, /setConfirmedVisibility\(null\);\s+const settings = await getConfirmedProfilePrivacySettings\(\)/);
+  assert.match(page, /revision !== privacyRevision[\s\S]+?setConfirmedVisibility\(settings.visibility\)/);
+  assert.match(page, /privacyRevision \+= 1;\s+setConfirmedVisibility\(visibility\)/);
+  assert.match(page, /event.persisted\) void loadConfirmedPrivacy/);
 });

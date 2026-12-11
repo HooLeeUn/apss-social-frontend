@@ -138,3 +138,30 @@ test('only the compact identity receives an extra eight-pixel top margin', () =>
   assert.equal(declaration('.firstViewport', 'min-height'), '100dvh');
   assert.equal(declaration('.firstViewport', 'padding-bottom'), 'var(--mobile-profile-nav-clearance, calc(5rem + env(safe-area-inset-bottom, 0px)))');
 });
+
+
+test('public follower counts keep the existing markup at zero and above', () => {
+  for (const followersCount of [0, 12]) {
+    const html = render({ followersCount, showFollowers: true });
+    assert.match(html, /data-profile-identity-followers/);
+    assert.ok(html.includes(`Tiene ${followersCount} seguidores`));
+  }
+});
+
+test('private followers leave no markup or empty chip container at any age', () => {
+  for (const age of [13, 40]) {
+    const html = render({ age, ageVisible: false, genderIdentityVisible: false, showFollowers: false });
+    assert.doesNotMatch(html, /data-profile-identity-followers|data-profile-chip="followers"|data-profile-identity-chips|Tiene 12/);
+    assert.match(html, /min-h-\[264px\] xl:min-h-\[220px\]/);
+  }
+  const adult = render({ showFollowers: false });
+  assert.match(adult, /data-profile-chip="age"/);
+  assert.doesNotMatch(adult, /data-profile-identity-followers|Tiene 12/);
+});
+
+test('confirmed visibility transitions alone control the displayed count', () => {
+  const output = [null, 'public', 'private', 'public'].map(
+    visibility => render({ showFollowers: visibility === 'public' }),
+  );
+  assert.deepEqual(output.map(html => html.includes('Tiene 12 seguidores')), [false, true, false, true]);
+});
