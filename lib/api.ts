@@ -50,11 +50,13 @@ export const API_BASE_URL = resolveConfiguredApiBaseUrl();
 export class ApiError extends Error {
   status: number;
   code: string | null;
+  fieldErrors: Record<string, string[]>;
 
-  constructor(status: number, message: string, code: string | null = null) {
+  constructor(status: number, message: string, code: string | null = null, fieldErrors: Record<string, string[]> = {}) {
     super(message);
     this.status = status;
     this.code = code;
+    this.fieldErrors = fieldErrors;
     this.name = "ApiError";
   }
 }
@@ -104,6 +106,7 @@ export async function apiFetch(endpoint: string, options: ApiFetchOptions = {}) 
   if (!res.ok) {
     const text = await res.text();
     let code: string | null = null;
+    const fieldErrors: Record<string, string[]> = Object.create(null);
     let message = text || `HTTP ${res.status}`;
 
     if (text) {
@@ -111,20 +114,28 @@ export async function apiFetch(endpoint: string, options: ApiFetchOptions = {}) 
         const body = JSON.parse(text) as { detail?: unknown; code?: unknown };
         if (typeof body.detail === "string") message = body.detail;
         if (typeof body.code === "string") code = body.code;
+        if (typeof body === "object" && body !== null) {
+          for (const [field, value] of Object.entries(body)) {
+            if (Array.isArray(value)) {
+              const messages = value.filter((entry): entry is string => typeof entry === "string");
+              if (messages.length) fieldErrors[field] = messages;
+            }
+          }
+        }
       } catch {
         // Non-JSON error responses keep their original text.
       }
     }
 
     if (res.status === 401 && omitAuth) {
-      throw new ApiError(res.status, message, code);
+      throw new ApiError(res.status, message, code, fieldErrors);
     }
 
     if (res.status === 401) {
       clearToken();
     }
 
-    throw new ApiError(res.status, message, code);
+    throw new ApiError(res.status, message, code, fieldErrors);
   }
 
   if (!expectJson || res.status === 204 || res.status === 205) return null;

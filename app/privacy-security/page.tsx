@@ -1,11 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError } from "../../lib/api";
 import AppLogo from "../../components/AppLogo";
 import MobileDarkSelect from "../../components/MobileDarkSelect";
+import {
+  getPersonalPrivacy,
+  updatePersonalVisibility,
+  type PersonalPrivacy,
+  type PersonalVisibilityField,
+} from "../../lib/personal-data";
 import { useAppBranding } from "../../hooks/useAppBranding";
 import { useI18n } from "../../hooks/useI18n";
 import {
@@ -17,7 +23,8 @@ import {
   blockUser,
   BlockedUser,
   getBlockedUsers,
-  getProfilePrivacySettings,
+  getConfirmedProfilePrivacySettings,
+  getPrivacyControls,
   ProfileVisibility,
   searchUsersToRestrict,
   unblockUser,
@@ -54,7 +61,12 @@ export default function PrivacySecurityPage() {
     );
   };
 
-  const [visibility, setVisibility] = useState<ProfileVisibility>("public");
+  const [visibility, setVisibility] = useState<ProfileVisibility | null>(null);
+  const [personalPrivacy, setPersonalPrivacy] = useState<PersonalPrivacy | null>(null);
+  const [privacyLoadFailed, setPrivacyLoadFailed] = useState(false);
+  const [visibilityError, setVisibilityError] = useState(false);
+  const loadingPrivacy = useRef(false);
+  const savingPrivacy = useRef(false);
   const [loadingVisibility, setLoadingVisibility] = useState(true);
   const [savingVisibility, setSavingVisibility] = useState(false);
   const [visibilityMessage, setVisibilityMessage] = useState("");
@@ -85,39 +97,64 @@ export default function PrivacySecurityPage() {
   >(new Set());
   const [hasSearched, setHasSearched] = useState(false);
 
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        const [loadedPrivacySettings, loadedBlockedUsers] = await Promise.all([
-          getProfilePrivacySettings(),
-          getBlockedUsers(),
-        ]);
+  const controls = getPrivacyControls(personalPrivacy, visibility);
+  const privacyDisabled = loadingVisibility || savingVisibility || privacyLoadFailed || !controls.canEdit;
 
-        setVisibility(loadedPrivacySettings.visibility);
-        setFriendRequestsRestricted(
-          loadedPrivacySettings.friendRequestsRestricted,
-        );
-        setBlockedUsers(loadedBlockedUsers);
+  const loadPrivacy = useCallback(async () => {
+    if (loadingPrivacy.current) return;
+    loadingPrivacy.current = true;
+    setLoadingVisibility(true);
+    try {
+      const [profile, personal] = await Promise.allSettled([
+        getConfirmedProfilePrivacySettings(),
+        getPersonalPrivacy(),
+      ]);
+      if (profile.status === "fulfilled") {
+        setVisibility(profile.value.visibility);
+        setFriendRequestsRestricted(profile.value.friendRequestsRestricted);
+      }
+      if (personal.status === "fulfilled") setPersonalPrivacy(personal.value);
+
+      for (const result of [profile, personal]) {
+        if (result.status === "rejected" && result.reason instanceof ApiError && result.reason.status === 401) {
+          router.replace("/login");
+          break;
+        }
+      }
+      setPrivacyLoadFailed(profile.status === "rejected" || personal.status === "rejected");
+    } finally {
+      loadingPrivacy.current = false;
+      setLoadingVisibility(false);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    void loadPrivacy();
+    const revalidateWhenVisible = () => {
+      if (document.visibilityState === "visible" && !savingPrivacy.current) {
+        void loadPrivacy();
+      }
+    };
+    document.addEventListener("visibilitychange", revalidateWhenVisible);
+    return () => document.removeEventListener("visibilitychange", revalidateWhenVisible);
+  }, [loadPrivacy]);
+
+  useEffect(() => {
+    const loadBlockedUsers = async () => {
+      try {
+        setBlockedUsers(await getBlockedUsers());
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           router.replace("/login");
           return;
         }
-
-        const storedLocale = countryToLocale(getStoredCountry());
-        setVisibilityMessage(
-          translate(storedLocale, "privacySecurityPrivacySettingsLoadError"),
-        );
-        setBlockedUsersMessage(
-          translate(storedLocale, "privacySecurityRestrictedUsersLoadError"),
-        );
+        const locale = countryToLocale(getStoredCountry());
+        setBlockedUsersMessage(translate(locale, "privacySecurityRestrictedUsersLoadError"));
       } finally {
-        setLoadingVisibility(false);
         setBlockedUsersLoading(false);
       }
     };
-
-    void loadData();
+    void loadBlockedUsers();
   }, [router]);
 
   const blockedIds = useMemo(
@@ -148,19 +185,54 @@ export default function PrivacySecurityPage() {
     setBlockedUsers(refreshed);
   };
 
-  const executeVisibilityUpdate = async (nextVisibility: ProfileVisibility) => {
+  const savePrivacyControl = async (
+    field: "visibility" | PersonalVisibilityField,
+    save: () => Promise<void>,
+  ) => {
+    if (privacyDisabled || loadingPrivacy.current || savingPrivacy.current) return;
+    savingPrivacy.current = true;
     setSavingVisibility(true);
     setVisibilityMessage("");
-
+    setVisibilityError(false);
     try {
-      const updatedVisibility = await updateProfileVisibility(nextVisibility);
-      setVisibility(updatedVisibility);
+      await save();
       setVisibilityMessage(t("privacySecurityPrivacyUpdated"));
-    } catch {
-      setVisibilityMessage(t("privacySecurityProfileTypeUpdateError"));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setPrivacyLoadFailed(true);
+        router.replace("/login");
+        return;
+      }
+      setVisibilityError(true);
+      setVisibilityMessage(
+        error instanceof ApiError && error.status === 400 && error.fieldErrors[field]
+          ? t("privacySecurityValidationRejected")
+          : t("privacySecurityControlSaveError"),
+      );
+      await loadPrivacy();
     } finally {
+      savingPrivacy.current = false;
       setSavingVisibility(false);
     }
+  };
+
+  const executeVisibilityUpdate = (nextVisibility: ProfileVisibility) =>
+    savePrivacyControl("visibility", async () => {
+      const profile = await updateProfileVisibility(nextVisibility);
+      if (profile.visibility !== nextVisibility) throw new Error("Profile visibility was not saved");
+      setVisibility(profile.visibility);
+      setFriendRequestsRestricted(profile.friendRequestsRestricted);
+    });
+
+  const changePersonalVisibility = (field: PersonalVisibilityField, visible: boolean) => {
+    if (personalPrivacy?.[field] === visible) return;
+    void savePrivacyControl(field, async () => {
+      const personal = await updatePersonalVisibility(field, visible);
+      if (personal.age == null || (visible && personal.age < 18) || personal[field] !== visible) {
+        throw new Error("Personal visibility was not confirmed");
+      }
+      setPersonalPrivacy(personal);
+    });
   };
 
   const handleFriendRequestsRestrictionUpdate = async (nextValue: boolean) => {
@@ -197,7 +269,7 @@ export default function PrivacySecurityPage() {
   };
 
   const handleVisibilityChange = async (nextVisibility: ProfileVisibility) => {
-    if (savingVisibility || nextVisibility === visibility) return;
+    if (privacyDisabled || nextVisibility === visibility) return;
 
     if (visibility === "public" && nextVisibility === "private") {
       setShowConfirmPrivate(true);
@@ -341,10 +413,11 @@ export default function PrivacySecurityPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <button
               type="button"
-              disabled={savingVisibility || loadingVisibility}
+              disabled={privacyDisabled}
+              aria-pressed={controls.visibility === "public"}
               onClick={() => void handleVisibilityChange("public")}
               className={`rounded-2xl border px-4 py-3 text-left transition ${
-                visibility === "public"
+                controls.visibility === "public"
                   ? "border-blue-200/80 bg-blue-500/20 text-blue-100"
                   : "border-white/20 bg-zinc-900/70 text-zinc-200 hover:border-white/40"
               } disabled:cursor-not-allowed disabled:opacity-60`}
@@ -359,10 +432,11 @@ export default function PrivacySecurityPage() {
 
             <button
               type="button"
-              disabled={savingVisibility || loadingVisibility}
+              disabled={privacyDisabled}
+              aria-pressed={controls.visibility === "private"}
               onClick={() => void handleVisibilityChange("private")}
               className={`rounded-2xl border px-4 py-3 text-left transition ${
-                visibility === "private"
+                controls.visibility === "private"
                   ? "border-blue-200/80 bg-blue-500/20 text-blue-100"
                   : "border-white/20 bg-zinc-900/70 text-zinc-200 hover:border-white/40"
               } disabled:cursor-not-allowed disabled:opacity-60`}
@@ -376,17 +450,65 @@ export default function PrivacySecurityPage() {
             </button>
           </div>
 
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            {([
+              ["birth_date_visible", t("privacySecurityShowAge"), controls.showAge],
+              ["gender_identity_visible", t("privacySecurityShowGender"), controls.showGender],
+            ] as const).map(([field, label, visible]) => {
+              const value = visible ? "yes" : "no";
+              const options = [
+                { value: "yes", label: t("privacySecurityYes") },
+                { value: "no", label: t("privacySecurityNo") },
+              ] as const;
+              const selectClass = "w-full rounded-xl border border-zinc-700/85 bg-zinc-900/90 px-4 py-3 text-sm text-zinc-100 focus-visible:ring-2 focus-visible:ring-zinc-400 disabled:cursor-not-allowed disabled:opacity-65";
+              return (
+                <div key={field} className="space-y-2">
+                  <label htmlFor={field} className="text-sm font-semibold text-zinc-200">{label}</label>
+                  <MobileDarkSelect
+                    key={privacyDisabled ? "disabled" : "enabled"}
+                    ariaLabel={label}
+                    value={value}
+                    options={options}
+                    disabled={privacyDisabled}
+                    onChange={(option) => changePersonalVisibility(field, option === "yes")}
+                    className={selectClass}
+                  />
+                  <select
+                    id={field}
+                    value={value}
+                    disabled={privacyDisabled}
+                    onChange={(event) => changePersonalVisibility(field, event.target.value === "yes")}
+                    className={`${selectClass} hidden xl:block`}
+                  >
+                    {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+
+          {!loadingVisibility && (privacyLoadFailed || (!controls.canEdit && !controls.under18)) ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-zinc-300" role="status">
+              {t("privacySecurityAgeUnavailable")}
+              <button type="button" className="underline" onClick={() => void loadPrivacy()}>
+                {t("privacySecurityRetry")}
+              </button>
+            </div>
+          ) : controls.under18 ? (
+            <p className="mt-3 text-sm text-zinc-300" role="status">{t("privacySecurityMinorPrivacy")}</p>
+          ) : null}
+
           {savingVisibility ? (
             <p className="mt-3 text-sm text-zinc-300">
               {t("privacySecuritySavingChanges")}
             </p>
           ) : null}
           {visibilityMessage ? (
-            <p className="mt-3 text-sm text-zinc-300">{visibilityMessage}</p>
+            <p className="mt-3 text-sm text-zinc-300" role={visibilityError ? "alert" : "status"}>{visibilityMessage}</p>
           ) : null}
         </section>
 
-        {!loadingVisibility && visibility === "public" ? (
+        {visibility === "public" ? (
           <>
             <section className="p-5">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
