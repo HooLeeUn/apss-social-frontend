@@ -56,6 +56,34 @@ function parsePersonalPrivacy(payload: unknown): PersonalPrivacy {
   };
 }
 
+export function getPersonalVisibilityControls(privacy: PersonalPrivacy | null, preferNotToSay: boolean) {
+  const canEdit = privacy?.age != null && privacy.age >= 18;
+  return {
+    canEdit,
+    showAge: canEdit && privacy.birth_date_visible,
+    showGender: canEdit && !preferNotToSay && privacy.gender_identity_visible,
+  };
+}
+
+export function getPersonalVisibilityChanges(
+  privacy: PersonalPrivacy | null,
+  draft: Partial<Record<PersonalVisibilityField, boolean>>,
+  preferNotToSay: boolean,
+  newlyWithheldGender: boolean,
+): [PersonalVisibilityField, boolean][] {
+  if (privacy?.age == null || privacy.age < 18) return [];
+  const changes: [PersonalVisibilityField, boolean][] = [];
+  const ageVisible = draft.birth_date_visible;
+  if (ageVisible !== undefined && ageVisible !== privacy.birth_date_visible) {
+    changes.push(["birth_date_visible", ageVisible]);
+  }
+  const genderVisible = preferNotToSay ? (newlyWithheldGender ? false : undefined) : draft.gender_identity_visible;
+  if (genderVisible !== undefined && genderVisible !== privacy.gender_identity_visible) {
+    changes.push(["gender_identity_visible", genderVisible]);
+  }
+  return changes;
+}
+
 export async function getPersonalPrivacy(): Promise<PersonalPrivacy> {
   return parsePersonalPrivacy(await apiFetch(PERSONAL_DATA_ENDPOINT, { cache: "no-store" }));
 }
@@ -162,6 +190,16 @@ function normalizePersonalDataUpdate(payload: unknown): PersonalDataUpdateRespon
     email_change_pending: toBoolean(source.email_change_pending),
     confirmation_email_sent: toBoolean(source.confirmation_email_sent),
   };
+}
+
+export async function getPersonalDataWithPrivacy() {
+  const response = await apiFetch(PERSONAL_DATA_ENDPOINT, { cache: "no-store" });
+  const data = normalizePersonalData(response);
+  try {
+    return { data, privacy: parsePersonalPrivacy(response) };
+  } catch {
+    return { data, privacy: null };
+  }
 }
 
 export async function getPersonalData(): Promise<PersonalData> {
