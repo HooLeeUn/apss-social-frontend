@@ -123,3 +123,19 @@ for (const scenario of [
     assert.deepEqual(retryResult.map((user) => user.username), ["higher", "lower"]);
   });
 }
+
+
+test("visited profiles retain their confirmed visibility across partial responses", async () => {
+  for (const [first, second, expected] of [
+    [{ visibility: "public" }, {}, "public"],
+    [{ visibility: "private", friendship_status: "friends" }, { is_public: true }, "private"],
+    [{}, { visibility: "private" }, "private"],
+    [{}, {}, null],
+  ]) {
+    const responses = [first, second];
+    const adapters = loadAdapters(async () => ({ username: "visited", followers_count: 0, ...responses.shift() }));
+    const profile = await adapters.getUserProfileByUsername("visited");
+    assert.equal(profile.profileVisibility, expected);
+    assert.equal(profile.followersCount, 0);
+  }
+});

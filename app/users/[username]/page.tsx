@@ -323,6 +323,8 @@ export default function UserProfileFeedPage() {
 
   const profileTitleName = profileUser?.displayName || profileUser?.username || routeUsername || t("profileFeedUser");
   const profileHandle = profileUser?.username || routeUsername || t("profileFeedUser").toLocaleLowerCase();
+  const showFollowers = profileUser?.profileVisibility === "public"
+    && profileUser.username.toLowerCase() === routeUsername.toLowerCase();
   const socialActionLabels = {
     following: t("visitedProfileFollowing"),
     follow: t("visitedProfileFollow"),
@@ -361,6 +363,7 @@ export default function UserProfileFeedPage() {
                 userLabel={t("visitedProfileUser")}
                 formatAge={(age) => interpolate(t("visitedProfileAge"), { age })}
                 followersCount={profileUser?.followersCount}
+                showFollowers={showFollowers}
                 formatFollowers={(count) =>
                   count === 1 ? t("profileFeedFollowedByOne") : interpolate(t("profileFeedFollowedByMany"), { count })
                 }

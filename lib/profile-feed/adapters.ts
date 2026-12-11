@@ -1319,6 +1319,7 @@ export async function getUserProfileByUsername(username: string): Promise<Social
         canSendFriendRequest: normalized.canSendFriendRequest ?? mergedProfile.canSendFriendRequest ?? null,
         friendRequestsRestricted: normalized.friendRequestsRestricted ?? mergedProfile.friendRequestsRestricted ?? null,
         isPrivateProfile: normalized.isPrivateProfile ?? mergedProfile.isPrivateProfile ?? null,
+        profileVisibility: mergedProfile.profileVisibility ?? normalized.profileVisibility ?? null,
         isRestrictedByVisitedUser: normalized.isRestrictedByVisitedUser ?? mergedProfile.isRestrictedByVisitedUser ?? null,
       };
     } catch (error) {
