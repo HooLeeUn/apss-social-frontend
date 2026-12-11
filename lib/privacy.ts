@@ -15,6 +15,7 @@ export interface BlockedUser {
 
 const PROFILE_PRIVACY_ENDPOINT = "/profile/privacy/";
 const BLOCKED_USERS_ENDPOINT = "/profile/privacy/blocked-users/";
+export const PROFILE_VISIBILITY_CHANGED_EVENT = "privacy:profile-visibility-changed";
 export const USER_RESTRICTED_EVENT = "privacy:user-restricted";
 
 function toRecord(value: unknown): Record<string, unknown> | null {
@@ -141,7 +142,11 @@ export async function updateProfileVisibility(visibility: ProfileVisibility): Pr
     body: JSON.stringify({ visibility }),
   });
 
-  return parseConfirmedPrivacySettings(payload);
+  const settings = parseConfirmedPrivacySettings(payload);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(PROFILE_VISIBILITY_CHANGED_EVENT, { detail: settings.visibility }));
+  }
+  return settings;
 }
 
 export async function updateFriendRequestsRestriction(friendRequestsRestricted: boolean): Promise<boolean> {
