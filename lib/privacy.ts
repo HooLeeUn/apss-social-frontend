@@ -1,4 +1,3 @@
-import type { PersonalPrivacy } from "./personal-data";
 import { apiFetch } from "./api";
 
 export type ProfileVisibility = "public" | "private";
@@ -15,7 +14,6 @@ export interface BlockedUser {
 
 const PROFILE_PRIVACY_ENDPOINT = "/profile/privacy/";
 const BLOCKED_USERS_ENDPOINT = "/profile/privacy/blocked-users/";
-export const PROFILE_VISIBILITY_CHANGED_EVENT = "privacy:profile-visibility-changed";
 export const USER_RESTRICTED_EVENT = "privacy:user-restricted";
 
 function toRecord(value: unknown): Record<string, unknown> | null {
@@ -110,43 +108,13 @@ export async function getProfileVisibility(): Promise<ProfileVisibility> {
   return (await getProfilePrivacySettings()).visibility;
 }
 
-function parseConfirmedPrivacySettings(payload: unknown): ProfilePrivacySettings {
-  const record = toRecord(payload);
-  const data = toRecord(record?.data);
-  const visibility = record?.visibility ?? data?.visibility;
-  if (visibility !== "public" && visibility !== "private") {
-    throw new Error("Missing profile visibility");
-  }
-  return parsePrivacySettings(payload);
-}
-
-export async function getConfirmedProfilePrivacySettings(): Promise<ProfilePrivacySettings> {
-  const payload = await apiFetch(PROFILE_PRIVACY_ENDPOINT, { cache: "no-store" });
-  return parseConfirmedPrivacySettings(payload);
-}
-
-export function getPrivacyControls(personal: PersonalPrivacy | null, visibility: ProfileVisibility | null) {
-  const under18 = personal?.age != null && personal.age < 18;
-  return {
-    under18,
-    canEdit: personal?.age != null && personal.age >= 18 && visibility !== null,
-    visibility: under18 ? "private" : visibility,
-    showAge: under18 ? false : personal?.birth_date_visible ?? false,
-    showGender: under18 ? false : personal?.gender_identity_visible ?? false,
-  };
-}
-
-export async function updateProfileVisibility(visibility: ProfileVisibility): Promise<ProfilePrivacySettings> {
+export async function updateProfileVisibility(visibility: ProfileVisibility): Promise<ProfileVisibility> {
   const payload = await apiFetch(PROFILE_PRIVACY_ENDPOINT, {
     method: "PATCH",
     body: JSON.stringify({ visibility }),
   });
 
-  const settings = parseConfirmedPrivacySettings(payload);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(PROFILE_VISIBILITY_CHANGED_EVENT, { detail: settings.visibility }));
-  }
-  return settings;
+  return parseVisibility(payload);
 }
 
 export async function updateFriendRequestsRestriction(friendRequestsRestricted: boolean): Promise<boolean> {

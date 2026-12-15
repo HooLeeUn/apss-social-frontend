@@ -25,7 +25,6 @@ interface ProfileIdentityCardProps {
   userLabel?: string;
   formatAge?: (age: number) => string;
   followersCount?: number | null;
-  showFollowers?: boolean;
   formatFollowers?: (count: number) => string;
   avatarHref?: string;
   avatarLinkLabel?: string;
@@ -66,7 +65,6 @@ export default function ProfileIdentityCard({
   userLabel = "usuario",
   formatAge = (value) => `${value} Años`,
   followersCount = null,
-  showFollowers = true,
   formatFollowers = (count) => count === 1 ? "Tiene 1 seguidor" : `Tiene ${count} seguidores`,
   avatarHref,
   avatarLinkLabel,
@@ -77,10 +75,10 @@ export default function ProfileIdentityCard({
   const canShowGender = genderIdentityVisible !== false && Boolean(genderIdentity);
   const canShowAge = ageVisible !== false && typeof age === "number" && Number.isFinite(age);
   const initials = (username || "U").slice(0, 2).toUpperCase();
-  const canShowFollowers = showFollowers && typeof followersCount === "number" && Number.isFinite(followersCount);
+  const canShowFollowers = typeof followersCount === "number" && Number.isFinite(followersCount);
   const followersCopy = canShowFollowers ? formatFollowers(followersCount) : null;
   const hasVisiblePersonalData = canShowGender || canShowAge || canShowFollowers;
-  const shouldRenderPersonalData = (!autoHeight && showFollowers) || hasVisiblePersonalData;
+  const shouldRenderPersonalData = autoHeight ? hasVisiblePersonalData : true;
   const cardHeightClass = autoHeight ? "h-fit min-h-0 self-start" : "min-h-[220px]";
   const personalDataSpacingClass = autoHeight ? "mt-0" : "mt-auto";
   const stableMobileHeightClass = stabilizeMobileHeight ? "min-h-[264px] xl:min-h-[220px]" : "";
