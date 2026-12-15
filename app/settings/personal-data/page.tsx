@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError } from "../../../lib/api";
 import AppLogo from "../../../components/AppLogo";
@@ -14,19 +14,14 @@ import {
   GenderIdentity,
   getAgeFromBirthDate,
   getPersonalData,
-  getPersonalDataWithPrivacy,
-  getPersonalPrivacy,
-  getPersonalVisibilityChanges,
-  getPersonalVisibilityControls,
   MINIMUM_AGE,
   PersonalData,
   PersonalDataPayload,
   updatePersonalAvatar,
   updatePersonalData,
-  updatePersonalVisibility,
-  type PersonalPrivacy,
-  type PersonalVisibilityField,
 } from "../../../lib/personal-data";
+
+type VisibilityOption = "yes" | "no";
 
 interface FormState {
   first_name: string;
@@ -35,6 +30,8 @@ interface FormState {
   birth_date: string;
   age: string;
   gender_identity: GenderIdentity | "";
+  birth_date_visible: VisibilityOption;
+  gender_identity_visible: VisibilityOption;
 }
 
 interface FormErrors {
@@ -44,8 +41,6 @@ interface FormErrors {
   birth_date?: string;
   general?: string;
 }
-
-class VisibilitySaveError extends Error {}
 
 class AvatarUploadError extends Error {
   constructor(message: string) {
@@ -68,9 +63,13 @@ const fileTriggerClassName =
   "inline-flex w-fit cursor-pointer items-center rounded-lg border border-zinc-500/70 bg-zinc-900 px-3 py-2 text-sm font-medium text-zinc-100 transition duration-200 hover:border-zinc-300";
 const minorBirthDateError = `Debes tener al menos ${MINIMUM_AGE} años para registrarte.`;
 const birthDateConfirmationCopy = "Esta fecha no podrá modificarse después de crear la cuenta.";
+const preferNotToSayGender: GenderIdentity = "prefer_not_to_say";
+const hiddenVisibilityOption: VisibilityOption = "no";
 
 function toFormState(data: PersonalData): FormState {
-  const derivedAge = data.age;
+  const derivedAge = data.birth_date ? getAgeFromBirthDate(data.birth_date) : data.age;
+  const genderIdentityVisibility =
+    data.gender_identity === preferNotToSayGender ? hiddenVisibilityOption : data.gender_identity_visible ? "yes" : "no";
 
   return {
     first_name: data.first_name,
@@ -79,6 +78,8 @@ function toFormState(data: PersonalData): FormState {
     birth_date: data.birth_date ?? "",
     age: derivedAge !== null ? String(derivedAge) : "",
     gender_identity: data.gender_identity ?? "",
+    birth_date_visible: data.birth_date_visible ? "yes" : "no",
+    gender_identity_visible: genderIdentityVisibility,
   };
 }
 
@@ -92,11 +93,7 @@ export default function PersonalDataPage() {
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
   const [birthDateLocked, setBirthDateLocked] = useState(false);
-  const [savedForm, setSavedForm] = useState<FormState | null>(null);
-  const [personalPrivacy, setPersonalPrivacy] = useState<PersonalPrivacy | null>(null);
-  const [visibilityDraft, setVisibilityDraft] = useState<Partial<Record<PersonalVisibilityField, boolean>>>({});
-  const [checkingVisibility, setCheckingVisibility] = useState(false);
-  const privacyRequestActive = useRef(false);
+  const [initialBirthDate, setInitialBirthDate] = useState<string>("");
   const [confirmedEmail, setConfirmedEmail] = useState("");
   const [showBirthDateModal, setShowBirthDateModal] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -109,9 +106,12 @@ export default function PersonalDataPage() {
     birth_date: "",
     age: "",
     gender_identity: "",
+    birth_date_visible: "yes",
+    gender_identity_visible: "yes",
   });
 
   const pendingBirthDateAge = useMemo(() => getAgeFromBirthDate(form.birth_date), [form.birth_date]);
+  const isGenderVisibilityLocked = form.gender_identity === preferNotToSayGender;
 
   useEffect(() => {
     if (!avatarFile) {
@@ -128,25 +128,13 @@ export default function PersonalDataPage() {
   }, [avatarFile]);
 
   const displayedAvatar = avatarPreviewUrl || avatarUrl;
-  const initialBirthDate = savedForm?.birth_date ?? "";
-  const preferNotToSay = form.gender_identity === "prefer_not_to_say";
-  const newlyWithheldGender = preferNotToSay && savedForm?.gender_identity !== "prefer_not_to_say";
-  const hasPendingVisibility = Object.keys(visibilityDraft).length > 0
-    || (newlyWithheldGender && personalPrivacy?.gender_identity_visible === true);
-  const isSubmitLocked = !savedForm || saving || redirecting || (checkingVisibility && hasPendingVisibility);
-  const visibilityControls = getPersonalVisibilityControls(personalPrivacy, preferNotToSay);
-  const visibilityDisabled = checkingVisibility || isSubmitLocked || !visibilityControls.canEdit;
-  const isGenderVisibilityLocked = visibilityDisabled || preferNotToSay;
-  const ageVisibility = visibilityControls.canEdit
-    && (visibilityDraft.birth_date_visible ?? visibilityControls.showAge) ? "yes" : "no";
-  const genderVisibility = visibilityControls.canEdit && !preferNotToSay
-    && (visibilityDraft.gender_identity_visible ?? visibilityControls.showGender) ? "yes" : "no";
+  const isSubmitLocked = saving || redirecting;
 
   const applyLoadedData = (data: PersonalData, options?: { clearPendingAvatar?: boolean }) => {
     setForm(toFormState(data));
     setConfirmedEmail(data.email);
     setBirthDateLocked(data.birth_date_locked);
-    setSavedForm(toFormState(data));
+    setInitialBirthDate(data.birth_date ?? "");
     setAvatarUrl(data.avatar);
     if (options?.clearPendingAvatar ?? true) {
       setAvatarFile(null);
@@ -156,9 +144,8 @@ export default function PersonalDataPage() {
   useEffect(() => {
     const loadPersonalData = async () => {
       try {
-        const { data, privacy } = await getPersonalDataWithPrivacy();
+        const data = await getPersonalData();
         applyLoadedData(data);
-        setPersonalPrivacy(privacy);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           router.replace("/login");
@@ -174,38 +161,6 @@ export default function PersonalDataPage() {
     void loadPersonalData();
   }, [router]);
 
-  useEffect(() => {
-    const revalidateWhenVisible = async () => {
-      if (document.visibilityState !== "visible" || loading || saving || privacyRequestActive.current) return;
-      privacyRequestActive.current = true;
-      setCheckingVisibility(true);
-      try {
-        const privacy = await getPersonalPrivacy();
-        setPersonalPrivacy(privacy);
-        setForm((current) => ({
-          ...current,
-          age: privacy.age === null ? "" : String(privacy.age),
-        }));
-        if (privacy.age === null || privacy.age < 18) setVisibilityDraft({});
-      } catch {
-        setPersonalPrivacy(null);
-        setVisibilityDraft({});
-      } finally {
-        privacyRequestActive.current = false;
-        setCheckingVisibility(false);
-      }
-    };
-
-    document.addEventListener("visibilitychange", revalidateWhenVisible);
-    return () => document.removeEventListener("visibilitychange", revalidateWhenVisible);
-  }, [loading, saving]);
-
-  const updateVisibility = (field: PersonalVisibilityField, visible: boolean) => {
-    if (visibilityDisabled || privacyRequestActive.current || (field === "gender_identity_visible" && preferNotToSay)) return;
-    setVisibilityDraft((current) => ({ ...current, [field]: visible }));
-    setFeedback(null);
-  };
-
   const updateField = <K extends keyof FormState>(field: K, value: FormState[K]) => {
     setForm((current) => {
       const next = { ...current, [field]: value };
@@ -214,6 +169,9 @@ export default function PersonalDataPage() {
         next.age = recalculatedAge !== null ? String(recalculatedAge) : "";
       }
 
+      if (field === "gender_identity" && value === preferNotToSayGender) {
+        next.gender_identity_visible = hiddenVisibilityOption;
+      }
       return next;
     });
 
@@ -236,9 +194,7 @@ export default function PersonalDataPage() {
       nextErrors.email = "El email es obligatorio.";
     }
 
-    if (!form.birth_date) {
-      nextErrors.birth_date = t("personalDataRequiredBirthDate");
-    } else if (!birthDateLocked) {
+    if (form.birth_date) {
       const birthDateAge = getAgeFromBirthDate(form.birth_date);
       if (birthDateAge === null) {
         nextErrors.birth_date = "Ingresa una fecha de nacimiento válida.";
@@ -253,23 +209,18 @@ export default function PersonalDataPage() {
   const persistChanges = async () => {
     const requestedEmail = form.email.trim();
     const emailWasEdited = requestedEmail.toLowerCase() !== confirmedEmail.trim().toLowerCase();
-    const firstName = form.first_name.trim();
-    const lastName = form.last_name.trim();
-    const payload: PersonalDataPayload = {};
-    if (firstName !== savedForm?.first_name) payload.first_name = firstName;
-    if (lastName !== savedForm?.last_name) payload.last_name = lastName;
-    if (emailWasEdited) payload.email = requestedEmail;
-    if (!birthDateLocked && form.birth_date !== initialBirthDate) payload.birth_date = form.birth_date;
-    if (form.gender_identity !== savedForm?.gender_identity) payload.gender_identity = form.gender_identity || null;
+    const payload: PersonalDataPayload = {
+      first_name: form.first_name.trim(),
+      last_name: form.last_name.trim(),
+      email: requestedEmail,
+      birth_date: form.birth_date ? form.birth_date : null,
+      birth_date_visible: form.birth_date_visible === "yes",
+      gender_identity: form.gender_identity || null,
+      gender_identity_visible: form.gender_identity_visible === "yes",
+    };
 
-    const visibilityChanges = getPersonalVisibilityChanges(
-      checkingVisibility || privacyRequestActive.current ? null : personalPrivacy,
-      visibilityDraft,
-      preferNotToSay,
-      newlyWithheldGender,
-    );
-    const updatedPersonalData = Object.keys(payload).length > 0 ? await updatePersonalData(payload) : null;
-    let finalData: PersonalData | null = updatedPersonalData;
+    const updatedPersonalData = await updatePersonalData(payload);
+    let finalData: PersonalData = updatedPersonalData;
 
     if (avatarFile) {
       let avatarUpdateResponse: PersonalData;
@@ -290,38 +241,18 @@ export default function PersonalDataPage() {
       }
     }
 
-    if (finalData) {
-      setBirthDateLocked(finalData.birth_date_locked);
-      setSavedForm(toFormState(finalData));
-      if (avatarFile || finalData.avatar) setAvatarUrl(finalData.avatar);
+    setBirthDateLocked(finalData.birth_date_locked);
+    setInitialBirthDate(payload.birth_date ?? finalData.birth_date ?? "");
+    if (avatarFile || finalData.avatar) {
+      setAvatarUrl(finalData.avatar);
     }
     setAvatarFile(null);
-    const activeEmail = updatedPersonalData?.email || confirmedEmail;
+    const activeEmail = updatedPersonalData.email || confirmedEmail;
     setConfirmedEmail(activeEmail);
     setForm((current) => ({ ...current, email: activeEmail }));
 
-    for (const [field, visible] of visibilityChanges) {
-      try {
-        const privacy = await updatePersonalVisibility(field, visible);
-        if (privacy.age === null || privacy.age < 18 || privacy[field] !== visible) {
-          throw new Error("Visibility change was not confirmed");
-        }
-        setPersonalPrivacy(privacy);
-      } catch (error) {
-        const confirmedPrivacy = await getPersonalPrivacy().catch(() => null);
-        setPersonalPrivacy(confirmedPrivacy);
-        setVisibilityDraft({});
-        throw new VisibilitySaveError(
-          confirmedPrivacy && error instanceof ApiError && error.status === 400 && error.fieldErrors[field]
-            ? t("personalDataVisibilityRejected")
-            : t("personalDataVisibilityError"),
-        );
-      }
-    }
-    setVisibilityDraft({});
-
     const emailChangePending =
-      emailWasEdited && updatedPersonalData?.email_change_pending && updatedPersonalData.confirmation_email_sent;
+      emailWasEdited && updatedPersonalData.email_change_pending && updatedPersonalData.confirmation_email_sent;
     setFeedback({
       type: "success",
       message: emailChangePending
@@ -339,7 +270,6 @@ export default function PersonalDataPage() {
   };
 
   const getSaveErrorMessage = (error: unknown): string => {
-    if (error instanceof VisibilitySaveError) return error.message;
     if (!(error instanceof ApiError)) {
       return "No pudimos conectar con el servidor. Revisa tu conexión e intenta nuevamente.";
     }
@@ -359,7 +289,7 @@ export default function PersonalDataPage() {
   };
 
   const handleSave = async () => {
-    if (isSubmitLocked || (privacyRequestActive.current && hasPendingVisibility)) return;
+    if (isSubmitLocked) return;
 
     const validationErrors = validateForm();
 
@@ -394,7 +324,7 @@ export default function PersonalDataPage() {
   };
 
   const handleConfirmBirthDate = async () => {
-    if (isSubmitLocked || (privacyRequestActive.current && hasPendingVisibility)) return;
+    if (isSubmitLocked) return;
 
     setShowBirthDateModal(false);
     setSaving(true);
@@ -537,20 +467,17 @@ export default function PersonalDataPage() {
                   {t("personalDataVisible")}
                 </label>
                 <MobileDarkSelect
-                  key={visibilityDisabled ? "disabled" : "enabled"}
                   ariaLabel={t("personalDataVisible")}
-                  value={ageVisibility}
+                  value={form.birth_date_visible}
                   options={[{ value: "yes", label: t("personalDataYes") }, { value: "no", label: t("personalDataNo") }]}
-                  onChange={(value) => updateVisibility("birth_date_visible", value === "yes")}
-                  disabled={visibilityDisabled}
-                  className={`${inputClassName} disabled:cursor-not-allowed disabled:opacity-65`}
+                  onChange={(value) => updateField("birth_date_visible", value)}
+                  className={inputClassName}
                 />
                 <select
                   id="birth-date-visible"
-                  value={ageVisibility}
-                  onChange={(event) => updateVisibility("birth_date_visible", event.target.value === "yes")}
-                  disabled={visibilityDisabled}
-                  className={`${inputClassName} hidden disabled:cursor-not-allowed disabled:opacity-65 xl:block`}
+                  value={form.birth_date_visible}
+                  onChange={(event) => updateField("birth_date_visible", event.target.value as VisibilityOption)}
+                  className={`${inputClassName} hidden xl:block`}
                 >
                   <option value="yes">{t("personalDataYes")}</option>
                   <option value="no">{t("personalDataNo")}</option>
@@ -594,18 +521,17 @@ export default function PersonalDataPage() {
                   {t("personalDataVisible")}
                 </label>
                 <MobileDarkSelect
-                  key={isGenderVisibilityLocked ? "disabled" : "enabled"}
                   ariaLabel={t("personalDataVisible")}
-                  value={genderVisibility}
+                  value={form.gender_identity_visible}
                   options={[{ value: "yes", label: t("personalDataYes") }, { value: "no", label: t("personalDataNo") }]}
-                  onChange={(value) => updateVisibility("gender_identity_visible", value === "yes")}
+                  onChange={(value) => updateField("gender_identity_visible", value)}
                   disabled={isGenderVisibilityLocked}
                   className={`${inputClassName} disabled:cursor-not-allowed disabled:opacity-65`}
                 />
                 <select
                   id="gender-visible"
-                  value={genderVisibility}
-                  onChange={(event) => updateVisibility("gender_identity_visible", event.target.value === "yes")}
+                  value={form.gender_identity_visible}
+                  onChange={(event) => updateField("gender_identity_visible", event.target.value as VisibilityOption)}
                   disabled={isGenderVisibilityLocked}
                   className={`${inputClassName} hidden disabled:cursor-not-allowed disabled:opacity-65 xl:block`}
                 >
