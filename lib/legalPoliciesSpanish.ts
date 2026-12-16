@@ -34,7 +34,7 @@ const privacyAdditions: Record<string, string[]> = {
     "No se aplica un período adicional de retención a los datos de la cuenta que este proceso elimina. Pueden permanecer registros técnicos de solicitudes de eliminación sin vínculo con la cuenta, información agregada y correspondencia ya enviada por correo. La información técnica o los registros que deban conservarse por obligaciones legales, seguridad, prevención del fraude o resolución de incidencias se limitan a lo necesario para esa finalidad. No se establece aquí un plazo fijo para esos registros ni para copias de seguridad de proveedores.",
   ],
   "tratamiento de datos personales": [
-    "RecCool está destinada exclusivamente a personas de 18 años cumplidos o más. Las personas menores de 18 años no están autorizadas a registrarse ni a utilizar cuentas de RecCool.",
+    "ReCCool está destinada exclusivamente a personas de 18 años cumplidos o más. Las personas menores de 18 años no están autorizadas a registrarse ni a utilizar cuentas de ReCCool.",
     "Durante el registro se solicita la fecha de nacimiento para comprobar el requisito de edad. Una vez confirmada, la fecha no se puede modificar desde la configuración de la cuenta. Si RecCool detecta que una cuenta incumple el requisito de edad mínima, podrá suspenderla o eliminarla conforme a estas políticas y a la normativa aplicable.",
     "Información de registro: RecCool recopila nombre, apellido, nombre de usuario, correo electrónico y fecha de nacimiento, así como la aceptación y versión de los términos. Las contraseñas se almacenan mediante funciones de hash de Django; se utilizan credenciales y tokens para autenticar y proteger el acceso a la cuenta y para los procesos de confirmación y recuperación.",
     "Información del perfil: se almacenan la biografía, el avatar, el país seleccionado para consultar disponibilidad de películas y series, la fecha de nacimiento de la que se deriva la edad, la identidad de género opcional y las opciones de visibilidad. Ocultar la edad o la identidad de género en el perfil no elimina el dato almacenado por RecCool.",
@@ -67,7 +67,8 @@ export function prepareSpanishLegalPolicies(content: LegalPoliciesContent): Lega
       paragraphs = basicProfilePrivacy;
     } else if (key === "tratamiento de datos personales") {
       paragraphs = paragraphs.filter(
-        (paragraph) => !/^(?:QNext|RecCool) está dirigido únicamente a usuarios mayores de 13 años\.$/i.test(paragraph),
+        (paragraph) => !/^(?:QNext|RecCool) está dirigido únicamente a usuarios mayores de 13 años\.$/i.test(paragraph)
+          && paragraph !== "ReCCool está destinada exclusivamente a personas de 18 años cumplidos o más. No se permite el registro de menores de 18 años.",
       );
     }
     return {

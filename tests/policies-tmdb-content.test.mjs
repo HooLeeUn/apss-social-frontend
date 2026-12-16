@@ -87,6 +87,7 @@ test("both languages describe adult-only accounts, public defaults, and both con
       content: [
         "En Colombia, QNext aplica la Ley 1581 de 2012 como marco de protección de datos personales.",
         "QNext está dirigido únicamente a usuarios mayores de 13 años.",
+        "ReCCool está destinada exclusivamente a personas de 18 años cumplidos o más. No se permite el registro de menores de 18 años.",
       ],
     }],
     intellectual_property_sections: [{ subtitle: "Propiedad Intelectual de QNext", content: ["Propiedad"] }],
@@ -107,6 +108,11 @@ test("both languages describe adult-only accounts, public defaults, and both con
   assert.match(body(english, 3), /public by default.*Age and gender identity visibility are on by default.*Personal Data/);
   assert.match(body(spanish, 3), /privado en Privacidad y Seguridad.*amistades aceptadas.*comentarios publicados como públicos/);
   assert.match(body(english, 3), /private in Privacy & Security.*accepted friendships.*Comments published as public/);
+  const ageStatements = spanish.sections[7].paragraphs.filter((paragraph) => /(?:13|18) años/.test(paragraph));
+  assert.deepEqual(ageStatements, [
+    "ReCCool está destinada exclusivamente a personas de 18 años cumplidos o más. Las personas menores de 18 años no están autorizadas a registrarse ni a utilizar cuentas de ReCCool.",
+  ]);
+  assert.ok(spanish.sections[7].paragraphs.includes(payload.data_protection_sections[0].content[0]));
   assert.match(body(spanish, 8), /18 años cumplidos.*no están autorizadas a registrarse ni a utilizar cuentas.*fecha de nacimiento.*no se puede modificar.*suspenderla o eliminarla/);
   assert.match(body(english, 8), /aged 18 or older.*not permitted to register for or use.*date of birth.*cannot be changed.*suspend or delete/);
   assert.match(body(spanish, 8), /formulario.*requiere iniciar sesión.*support@reccool\.com si no ha iniciado sesión/);
