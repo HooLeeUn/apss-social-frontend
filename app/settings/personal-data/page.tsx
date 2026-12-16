@@ -61,7 +61,7 @@ const inputClassName =
 const labelClassName = "text-[0.8rem] font-semibold uppercase tracking-[0.1em] text-zinc-200";
 const fileTriggerClassName =
   "inline-flex w-fit cursor-pointer items-center rounded-lg border border-zinc-500/70 bg-zinc-900 px-3 py-2 text-sm font-medium text-zinc-100 transition duration-200 hover:border-zinc-300";
-const minorBirthDateError = `Debes tener al menos ${MINIMUM_AGE} años para registrarte.`;
+const minorBirthDateError = `Debes tener al menos ${MINIMUM_AGE} años para guardar esta fecha.`;
 const birthDateConfirmationCopy = "Esta fecha no podrá modificarse después de crear la cuenta.";
 const preferNotToSayGender: GenderIdentity = "prefer_not_to_say";
 const hiddenVisibilityOption: VisibilityOption = "no";

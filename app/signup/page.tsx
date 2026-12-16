@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API_BASE_URL } from "../../lib/api";
 import AuthShell from "../../components/auth/AuthShell";
 import AuthCountrySelector, { useAuthLocale } from "../../components/auth/AuthCountrySelector";
 import AuthDialog from "../../components/auth/AuthDialog";
 import PasswordVisibilityButton from "../../components/auth/PasswordVisibilityButton";
-import { getAgeFromBirthDate, MINIMUM_AGE } from "../../lib/personal-data";
+import { getAgeFromBirthDate } from "../../lib/personal-data";
+import { getRegistrationBackendBirthDateError, getRegistrationBirthDateError } from "../../lib/registration-age";
 import { clearGuestMode } from "../../lib/auth";
 import { TERMS_VERSION } from "../../lib/legal-constants";
 
@@ -70,7 +71,7 @@ export default function SignupPage() {
   const [usernameStatusMessage, setUsernameStatusMessage] = useState("");
   const lastCheckedUsernameRef = useRef("");
 
-  const birthDateAge = useMemo(() => getAgeFromBirthDate(form.birth_date), [form.birth_date]);
+  const birthDateAge = getAgeFromBirthDate(form.birth_date);
 
   const handleChange = (field: keyof typeof form, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -98,13 +99,8 @@ export default function SignupPage() {
       nextErrors.username = text.usernameMin;
     }
 
-    if (!form.birth_date) {
-      nextErrors.birth_date = text.birthRequired;
-    } else if (birthDateAge === null) {
-      nextErrors.birth_date = text.birthInvalid;
-    } else if (birthDateAge < MINIMUM_AGE) {
-      nextErrors.birth_date = text.minimumAge;
-    }
+    const birthDateError = getRegistrationBirthDateError(form.birth_date);
+    if (birthDateError) nextErrors.birth_date = text[birthDateError];
 
     if (form.password !== form.password_confirmation) {
       nextErrors.password_confirmation = text.passwordsMismatch;
@@ -132,6 +128,10 @@ export default function SignupPage() {
     fields.forEach((field) => {
       const value = payload[field];
       if (Array.isArray(value) && value.length > 0) {
+        if (field === "birth_date") {
+          backendErrors.birth_date = text[getRegistrationBackendBirthDateError(value)];
+          return;
+        }
         backendErrors[field] = field === "username"
           ? text.usernameTaken
           : field === "email"
@@ -210,6 +210,12 @@ export default function SignupPage() {
   }, [form.username, text]);
 
   const submitRegistration = async () => {
+    const birthDateError = getRegistrationBirthDateError(form.birth_date);
+    if (birthDateError) {
+      setErrors({ birth_date: text[birthDateError] });
+      return;
+    }
+
     setLoading(true);
     setErrors({});
 

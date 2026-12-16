@@ -39,20 +39,18 @@ export interface PersonalDataPayload {
   gender_identity_visible: boolean;
 }
 
-export function getAgeFromBirthDate(birthDate: string): number | null {
-  if (!birthDate) return null;
+export function getAgeFromBirthDate(birthDate: string, today = new Date()): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || birthDate.startsWith("0000-")) return null;
 
-  const [year, month, day] = birthDate.split("-").map(Number);
-  if (!year || !month || !day) return null;
+  const birth = new Date(`${birthDate}T00:00:00Z`);
+  if (Number.isNaN(birth.getTime()) || birth.toISOString().slice(0, 10) !== birthDate) return null;
 
-  const today = new Date();
-  const birth = new Date(year, month - 1, day);
-
-  if (Number.isNaN(birth.getTime())) return null;
-
-  let age = today.getFullYear() - birth.getFullYear();
+  const year = birth.getUTCFullYear();
+  const month = birth.getUTCMonth();
+  const day = birth.getUTCDate();
+  let age = today.getFullYear() - year;
   const hasBirthdayPassed =
-    today.getMonth() > birth.getMonth() || (today.getMonth() === birth.getMonth() && today.getDate() >= birth.getDate());
+    today.getMonth() > month || (today.getMonth() === month && today.getDate() >= day);
 
   if (!hasBirthdayPassed) {
     age -= 1;
