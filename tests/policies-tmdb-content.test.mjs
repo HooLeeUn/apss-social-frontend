@@ -29,7 +29,7 @@ const page = readFileSync("app/policies/page.tsx", "utf8");
 const attribution = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
 
 test("English policies use current date and describe the exact rating threshold", () => {
-  assert.equal(LEGAL_LAST_UPDATED, "2026-10-16");
+  assert.equal(LEGAL_LAST_UPDATED, "2026-12-15");
   assert.equal(english.lastUpdated, LEGAL_LAST_UPDATED);
   assert.equal(TERMS_VERSION, "2026-09"); // acceptance/authentication flow stays unchanged
   const rating = english.sections[1].paragraphs.join(" ");
@@ -68,4 +68,53 @@ test("Spanish API credits render as section 10 without duplicated attribution or
   assert.doesNotMatch(page, /This product uses the TMDB API/);
   assert.match(page, /section\.paragraphs\.map/);
   assert.match(page, /\/brand\/tmdb.svg/);
+});
+
+
+test("both languages describe adult-only accounts, public defaults, and both contact channels", async () => {
+  payload = {
+    title: "Políticas y Términos",
+    sections: [
+      { subtitle: "Información general de QNext", content: ["Información general"] },
+      { subtitle: "Sistema de calificaciones de RecCool", content: ["Calificaciones"] },
+      { subtitle: "Privacidad básica de perfiles", content: ["Al crear cuenta, el usuario reconoce que su perfil se crea inicialmente como público."] },
+      { subtitle: "Conducta y contenido", content: ["Conducta"] },
+      { subtitle: "Exactitud de datos externos", content: ["Fuentes"] },
+      { subtitle: "Eliminación de contenido y cuentas", content: ["Eliminación"] },
+    ],
+    data_protection_sections: [{
+      subtitle: "Tratamiento de Datos Personales",
+      content: [
+        "En Colombia, QNext aplica la Ley 1581 de 2012 como marco de protección de datos personales.",
+        "QNext está dirigido únicamente a usuarios mayores de 13 años.",
+        "ReCCool está destinada exclusivamente a personas de 18 años cumplidos o más. No se permite el registro de menores de 18 años.",
+      ],
+    }],
+    intellectual_property_sections: [{ subtitle: "Propiedad Intelectual de QNext", content: ["Propiedad"] }],
+    credits: { content: [attribution] },
+  };
+  const spanish = prepareSpanishLegalPolicies(await getLegalPolicies());
+  const body = (document, section) => document.sections[section - 1].paragraphs.join(" ");
+  for (const document of [spanish, english]) {
+    assert.equal(document.sections.length, 10);
+    assert.equal(document.lastUpdated, "2026-12-15");
+    assert.doesNotMatch(JSON.stringify(document), /13 años|13 years|Age Signals|Google Play.*(?:recibe|stores|receives)/i);
+    assert.match(body(document, 8), /https:\/\/reccool\.com\/contact/);
+    assert.match(body(document, 8), /support@reccool\.com/);
+    assert.match(body(document, 8), /1581/);
+  }
+
+  assert.match(body(spanish, 3), /públicos por defecto.*visibilidad de la edad y de la identidad de género está activada inicialmente.*Datos Personales/);
+  assert.match(body(english, 3), /public by default.*Age and gender identity visibility are on by default.*Personal Data/);
+  assert.match(body(spanish, 3), /privado en Privacidad y Seguridad.*amistades aceptadas.*comentarios publicados como públicos/);
+  assert.match(body(english, 3), /private in Privacy & Security.*accepted friendships.*Comments published as public/);
+  const ageStatements = spanish.sections[7].paragraphs.filter((paragraph) => /(?:13|18) años/.test(paragraph));
+  assert.deepEqual(ageStatements, [
+    "ReCCool está destinada exclusivamente a personas de 18 años cumplidos o más. Las personas menores de 18 años no están autorizadas a registrarse ni a utilizar cuentas de ReCCool.",
+  ]);
+  assert.ok(spanish.sections[7].paragraphs.includes(payload.data_protection_sections[0].content[0]));
+  assert.match(body(spanish, 8), /18 años cumplidos.*no están autorizadas a registrarse ni a utilizar cuentas.*fecha de nacimiento.*no se puede modificar.*suspenderla o eliminarla/);
+  assert.match(body(english, 8), /aged 18 or older.*not permitted to register for or use.*date of birth.*cannot be changed.*suspend or delete/);
+  assert.match(body(spanish, 8), /formulario.*requiere iniciar sesión.*support@reccool\.com si no ha iniciado sesión/);
+  assert.match(body(english, 8), /form.*requires signing in.*support@reccool\.com if they are not signed in/);
 });
