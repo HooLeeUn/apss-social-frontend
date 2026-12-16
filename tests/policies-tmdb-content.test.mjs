@@ -29,7 +29,7 @@ const page = readFileSync("app/policies/page.tsx", "utf8");
 const attribution = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
 
 test("English policies use current date and describe the exact rating threshold", () => {
-  assert.equal(LEGAL_LAST_UPDATED, "2026-10-16");
+  assert.equal(LEGAL_LAST_UPDATED, "2026-12-15");
   assert.equal(english.lastUpdated, LEGAL_LAST_UPDATED);
   assert.equal(TERMS_VERSION, "2026-09"); // acceptance/authentication flow stays unchanged
   const rating = english.sections[1].paragraphs.join(" ");
@@ -97,7 +97,7 @@ test("both languages describe adult-only accounts, public defaults, and both con
   const body = (document, section) => document.sections[section - 1].paragraphs.join(" ");
   for (const document of [spanish, english]) {
     assert.equal(document.sections.length, 10);
-    assert.equal(document.lastUpdated, "2026-10-16");
+    assert.equal(document.lastUpdated, "2026-12-15");
     assert.doesNotMatch(JSON.stringify(document), /13 años|13 years|Age Signals|Google Play.*(?:recibe|stores|receives)/i);
     assert.match(body(document, 8), /https:\/\/reccool\.com\/contact/);
     assert.match(body(document, 8), /support@reccool\.com/);
